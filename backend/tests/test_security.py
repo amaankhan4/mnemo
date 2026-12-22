@@ -1,5 +1,6 @@
 import uuid
 
+import jwt
 import pytest
 
 from app.core.security import (
@@ -25,7 +26,7 @@ def test_access_token_roundtrip():
 
 
 def test_access_token_garbage_rejected():
-    with pytest.raises(Exception):
+    with pytest.raises(jwt.PyJWTError):
         decode_access_token("not-a-token")
 
 

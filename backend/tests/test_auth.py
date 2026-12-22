@@ -1,14 +1,4 @@
-def register(client, email="ama@example.com", password="password123", display_name="Amaan"):
-    response = client.post(
-        "/api/v1/auth/register",
-        json={"email": email, "password": password, "display_name": display_name},
-    )
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def auth_header(tokens: dict) -> dict:
-    return {"Authorization": f"Bearer {tokens['access_token']}"}
+from tests.helpers import auth_header, register
 
 
 def test_register_login_me(client):

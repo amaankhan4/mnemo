@@ -29,7 +29,8 @@ def _ensure_test_database() -> None:
 def engine():
     _ensure_test_database()
     import app.models  # noqa: F401  (register tables on Base.metadata)
-    from app.core.database import Base, engine as app_engine
+    from app.core.database import Base
+    from app.core.database import engine as app_engine
 
     Base.metadata.create_all(app_engine)
     yield app_engine
