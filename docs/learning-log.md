@@ -102,3 +102,27 @@ Running trace of the build: questions, answers, counters, decisions, bugs and fi
 - Lint: ruff clean. Config decisions: B008 ignored (FastAPI's `Depends()` in defaults is the framework idiom), E402 ignored only for `tests/conftest.py` (env vars must be set before app imports).
 - Lessons: tenant scoping lives in exactly one place per module (`_get_in_workspace`) so it can't be forgotten per query; resource-in-workspace misses answer 404 while a bad workspace header answers 403.
 - Open: refresh token stored in localStorage on the frontend (XSS exposure - move to HttpOnly cookies in a hardening pass); MinIO image still blocked on this machine; Redis shared from another project on DB 1.
+
+### Entry 008 - 2026-12-22 - Sprint 2 ingestion architecture Q&A (round 1)
+
+- Context: five design questions asked before writing ingestion code (queue, crash recovery, idempotency, upload path, chunking/reindexing).
+- Q1 queue - Amaan: "BackgroundTasks has no retry; for third-party-dependent tasks use Celery; not aware of Postgres-backed queues." Counter: Celery retries are application-level (`self.retry` / autoretry), not automatic replay; `acks_late` + visibility timeout give at-least-once redelivery, which *requires* idempotent tasks. A Postgres queue (`FOR UPDATE SKIP LOCKED`, Procrastinate, pgqueuer) gives transactional enqueue and SQL-debuggable state - slower throughput, plenty for this scale. Redis is transport; Postgres is the ledger.
+- Q2 recovery - Amaan: "Manual restart; scheduler scans stale jobs; Postgres should be source of truth; Celery retries failed jobs." Counter: leases (claim + expiry + heartbeat), a sweeper requeues expired leases and increments attempts, max attempts -> dead letter. Fencing token: a slow-but-alive worker and its replacement must not both write results. Redelivery can duplicate work -> idempotency again.
+- Q3 idempotency - Amaan: "On retry, delete existing chunks then insert." Counter: only safe if delete+insert is one transaction; better to upsert on `(document_id, version_id, chunk_index)` or write an immutable new version and flip a pointer atomically. Keep extraction outside the DB transaction, do one short write tx at the end. Duplicate upload by content hash -> 409 with the existing document id.
+- Q4 upload - Amaan: "File details in DB, the rest in object storage or vector DB; what are we verifying in a 200MB file?" Counter: metadata in DB, bytes in S3, chunks + vectors in DB. Verify magic bytes (not extension / declared Content-Type), stream the file to compute SHA-256 + sniff the header + enforce the size limit without loading it into RAM. Enqueue-after-commit needs an outbox sweep (the job row in Postgres is the outbox).
+- Q5 chunking - Amaan: "Not simple - cross-page context, tree chunking or clustering; not sure of the trap." Counter: v1 = paragraph-aware windows with overlap + metadata (page_start/page_end, heading path, char offsets - citations need offsets); clustering later, judged by the search eval. The trap: a new embedding model = new vector space and dimension; old and new vectors are incomparable -> store embedding_model + chunking_version per chunk, reindex into a new generation while old search serves, then flip. Chunks without embeddings must stay keyword-searchable.
+- Decisions so far: Postgres = source of truth for job state (agreed). Queue choice, recovery, idempotency, upload flow and chunking are still open.
+
+### Entry 009 - 2026-12-22 - Ingestion decisions locked
+
+After the round-1 counters, Amaan said "continue", so the proposed design is locked (vetoable any time):
+
+1. **Queue**: Celery + Redis as transport, Postgres `processing_jobs` table as the ledger. Enqueue-after-commit is backed by an outbox sweeper.
+2. **Recovery**: leases (`lease_expires_at` + heartbeat), a sweeper requeues expired leases, `attempts` counter, max attempts -> `FAILED` (dead letter). Fencing: writes carry the attempt id and stale attempts are rejected.
+3. **Idempotency**: chunk writes upsert on `(document_id, version_id, chunk_index)` (later: immutable version + pointer flip). Extraction happens outside the DB transaction; one short write transaction at the end. Duplicate upload -> 409 with `existing_document_id`.
+4. **Upload**: metadata in Postgres, bytes in object storage, chunks + vectors in Postgres. Magic-byte validation, streaming hash + size enforcement. 202 Accepted.
+5. **Chunking**: structure-aware windows for v1; chunks carry page range, heading path, char offsets, chunking version and embedding model. Reindex into a new generation, then flip.
+
+- Fallout (same day): `test_duplicate_upload_conflicts` failed - `ConflictError` had no `details` parameter but the upload service raised it with `existing_document_id` -> `TypeError`. Fixed by widening the exception signature. Lesson: exception classes are part of a module's contract; when a caller needs structured details, extend the class instead of bypassing it with a raw `ApiError`.
+
+

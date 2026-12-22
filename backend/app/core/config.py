@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     object_storage_secret_key: str = "mnemo-secret"
     object_storage_bucket: str = "knowledge-vault"
 
+    max_upload_mb: int = 50
+
+    @property
+    def max_upload_bytes(self) -> int:
+        return self.max_upload_mb * 1024 * 1024
+
     cors_origins: str = "http://localhost:5173"
 
     @property

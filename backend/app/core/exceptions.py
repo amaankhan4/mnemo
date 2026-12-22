@@ -31,5 +31,10 @@ class NotFoundError(ApiError):
 
 
 class ConflictError(ApiError):
-    def __init__(self, code: str = "CONFLICT", message: str = "The resource already exists.") -> None:
-        super().__init__(409, code, message)
+    def __init__(
+        self,
+        code: str = "CONFLICT",
+        message: str = "The resource already exists.",
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(409, code, message, details)

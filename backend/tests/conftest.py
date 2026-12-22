@@ -15,6 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from app.integrations.storage import ObjectStorage
+
 
 def _ensure_test_database() -> None:
     admin = create_engine(ADMIN_DATABASE_URL, isolation_level="AUTOCOMMIT")
@@ -46,9 +48,33 @@ def clean_db(engine):
         conn.execute(text(f"TRUNCATE {table_names} CASCADE"))
 
 
+class InMemoryStorage(ObjectStorage):
+    """Test double for S3-compatible storage."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def put(self, key: str, data: bytes, content_type: str) -> None:
+        self.objects[key] = data
+
+    def delete(self, key: str) -> None:
+        self.objects.pop(key, None)
+
+    def presigned_url(self, key: str, expires_in: int = 3600) -> str:
+        return f"memory://{key}"
+
+
 @pytest.fixture
-def client():
+def storage() -> InMemoryStorage:
+    return InMemoryStorage()
+
+
+@pytest.fixture
+def client(storage: InMemoryStorage):
+    from app.integrations.storage import get_storage
     from app.main import app
 
+    app.dependency_overrides[get_storage] = lambda: storage
     with TestClient(app) as test_client:
         yield test_client
+    app.dependency_overrides.clear()
