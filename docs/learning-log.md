@@ -93,3 +93,12 @@ Running trace of the build: questions, answers, counters, decisions, bugs and fi
 - Built: backend skeleton (core config/database/security/exceptions/deps), auth module (register/login/refresh/logout/me with rotation + reuse detection), users/refresh_tokens/workspaces/workspace_members schema, Alembic initial migration, Docker Compose infra (Postgres+pgvector, Redis, MinIO), pytest suite (10 passing) against real PostgreSQL.
 - Open: workspaces/collections routers, `X-Workspace-Id` context tests, frontend shell, CI pipeline.
 - Environment notes: host port 6379 already taken by another project's Redis (using the existing instance, DB 1); `minio/minio` image pull denied - MinIO container not started (not needed for Sprint 1).
+
+### Entry 007 - 2026-12-22 - Sprint 1 complete
+
+- Built (backend): workspaces module (list/create/get - path-based tenant check returns 404, never confirms a foreign workspace exists), collections module (CRUD gated by `X-Workspace-Id` context, parent-child tree, cycle prevention, role gate), migration 0002.
+- Built (frontend, AI-owned): Vite + React 19 + TS + Tailwind 4 shell, react-router, auth context, API client with single-flight refresh (a direct consequence of strict reuse detection - two parallel refreshes would look like theft and log the user out), login/register pages, dashboard with workspace switcher and collection management.
+- Tests: 19 passing - auth rotation/reuse family revocation, workspace header tenancy, cross-tenant collection access, viewer role denial, cycle rejection, cascade delete.
+- Lint: ruff clean. Config decisions: B008 ignored (FastAPI's `Depends()` in defaults is the framework idiom), E402 ignored only for `tests/conftest.py` (env vars must be set before app imports).
+- Lessons: tenant scoping lives in exactly one place per module (`_get_in_workspace`) so it can't be forgotten per query; resource-in-workspace misses answer 404 while a bad workspace header answers 403.
+- Open: refresh token stored in localStorage on the frontend (XSS exposure - move to HttpOnly cookies in a hardening pass); MinIO image still blocked on this machine; Redis shared from another project on DB 1.
