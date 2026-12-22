@@ -11,7 +11,7 @@ Running trace of the build: questions, answers, counters, decisions, bugs and fi
 - **Roles**: Amaan owns backend + architecture decisions. AI owns the frontend completely.
 - **Idiot mode**: During design questions the AI plays a naive engineer - proposes the simplest (often wrong) option and asks basic questions. Amaan answers or corrects. Then the AI switches to reviewer mode and *counters* the answer honestly.
 - **Safety net**: any deliberately wrong take is always corrected in the counter before a decision is made. Nothing wrong is ever final.
-- **Breaks**: when something breaks, the AI reports the symptom + error and waits for Amaan's diagnosis/fix. The AI does **not** fix it on its own - even if Amaan is away for a long time. The standoff ends only when Amaan fixes it or explicitly gives up / asks the AI to fix it. Then the bug (cause, fix, lesson) is logged.
+- **Breaks**: when a bug is learning-worthy (logic, design, data, concurrency, security - non-obvious cause), the AI reports the symptom + error and waits for Amaan's diagnosis/fix. The AI does **not** fix it on its own - even if Amaan is away for a long time. The standoff ends only when Amaan fixes it or explicitly gives up / asks the AI to fix it. Mechanical noise (typos, lint, missing imports, env setup) is fixed by the AI and logged; any fixed bug stays replayable later on the `learn/` branch.
 - **Scope**: one phase at a time. Each entry records what was built and what is still open.
 - **Trace**: every exchange lands here: question -> naive take -> answer -> counter -> decision -> fallout.
 
@@ -124,5 +124,12 @@ After the round-1 counters, Amaan said "continue", so the proposed design is loc
 5. **Chunking**: structure-aware windows for v1; chunks carry page range, heading path, char offsets, chunking version and embedding model. Reindex into a new generation, then flip.
 
 - Fallout (same day): `test_duplicate_upload_conflicts` failed - `ConflictError` had no `details` parameter but the upload service raised it with `existing_document_id` -> `TypeError`. Fixed by widening the exception signature. Lesson: exception classes are part of a module's contract; when a caller needs structured details, extend the class instead of bypassing it with a raw `ApiError`.
+
+### Entry 010 - 2026-12-22 - Break policy refined (middle mode)
+
+- Context: Amaan noticed the AI had been fixing bugs despite the "never self-fix" rule.
+- Amaan's decision: middle mode - "if you see any bug that will let me learn or understand the working of code, then wait. If not, just log and we can replay later."
+- Rule now: learning-worthy bugs (logic/design/data/concurrency/security) -> AI stops and hands over the error + code. Mechanical noise -> AI fixes and logs.
+- Replay: fixed bugs from Entries 005 and 009 (metadata-empty bug, ConflictError contract bug) are queued for replay on the `learn/` branch whenever Amaan wants the exercise.
 
 
