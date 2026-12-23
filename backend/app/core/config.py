@@ -25,6 +25,9 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 50
 
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dimensions: int = 384
+
     @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024

@@ -2,6 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import BigInteger, Computed, DateTime, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
@@ -66,6 +67,12 @@ class DocumentChunk(UUIDMixin, Base):
     __table_args__ = (
         Index("ix_document_chunks_document_chunk", "document_id", "chunk_index", unique=True),
         Index("ix_document_chunks_search_vector", "search_vector", postgresql_using="gin"),
+        Index(
+            "ix_document_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
     )
 
     document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
@@ -82,4 +89,7 @@ class DocumentChunk(UUIDMixin, Base):
     chunk_metadata: Mapped[dict] = mapped_column("metadata", JSONB, default=dict)
     chunking_version: Mapped[str] = mapped_column(String(20), default="v1")
     embedding_model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Dimension must match the configured embedding model - a model change means a new
+    # column generation + reindex (old and new vectors are not comparable).
+    embedding: Mapped[list[float] | None] = mapped_column(Vector(384), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

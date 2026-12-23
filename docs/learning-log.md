@@ -152,5 +152,20 @@ After the round-1 counters, Amaan said "continue", so the proposed design is loc
 - Tests: 57 passing.
 - Open: embeddings + pgvector + RRF hybrid ranking, URL import, OCR.
 
+### Entry 013 - 2026-12-24 - Research note: GraphRAG Zero (Microsoft)
+
+- What: the latest GraphRAG generation. Evolution: LLM-built entity graph -> NLP co-occurrence fast indexing -> LazyGraphRAG (all LLM work deferred to query time; indexing ~0.1% of full GraphRAG's cost) -> **GraphRAG Zero** (graph derived from text-embedding geometry; no LLM at index time; can retrieve without LLM at query time; sub-second context assembly).
+- Evaluation (BenchmarkQED): answer quality via comprehensiveness/diversity/empowerment; retrieval via cluster recall vs chunk precision. Reported at a 50-chunk budget: global assertion coverage 53.4% (vector RAG) vs 57.4% (GraphRAG Zero) - but vector RAG kept higher chunk precision.
+- Relevance to Mnemo: (1) confirms precise chunk retrieval is the right P0 for citable answers; (2) the LLM-free embedding graph is a cheap future retrieval expansion (kNN graph over chunk embeddings, query expansion, related documents P1); (3) reinforces the spec's evaluation-first rule - don't claim hybrid beats keyword until measured; (4) global-sensemaking questions are a later, LLM-optional AI-assistant mode.
+- Decision: no change to the current plan. Park graph retrieval for the related-docs/knowledge-graph milestone; adopt the evaluation discipline now.
+
+### Entry 014 - 2026-12-24 - Embeddings, pgvector and hybrid search
+
+- Decision: embedding runtime = **fastembed** (ONNX, no torch) behind our own `EmbeddingProvider` abstraction; model `BAAI/bge-small-en-v1.5`, 384 dims, configurable. The spec suggested sentence-transformers - the abstraction is the architecture, the runtime is swappable in one class.
+- Schema: `document_chunks.embedding VECTOR(384)` + HNSW index (`vector_cosine_ops`), with `CREATE EXTENSION vector` in the migration. The dimension is hardcoded in the migration (migrations must be deterministic); a model change means a new embedding generation + reindex.
+- Pipeline: chunks are embedded at ingest; if embedding fails the document still becomes READY and chunks stay keyword-searchable - AI is an enhancement, never a dependency.
+- Search: semantic mode = pgvector cosine distance (score = 1 - distance); hybrid = **RRF (k=60)** over the keyword + semantic candidate lists - rank-based fusion needs no calibration between incomparable scores. Hybrid `total` is the fused candidate count (documented approximation).
+- Tests: 62 passing, including a deterministic bag-of-words fake embedder (crc32 buckets) so CI never downloads a model.
+
 
 

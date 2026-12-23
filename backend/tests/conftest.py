@@ -1,4 +1,5 @@
 import os
+import zlib
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+psycopg://mnemo:mnemo@localhost:5432/mnemo_test"
@@ -15,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from app.integrations.embeddings import EmbeddingProvider
 from app.integrations.storage import ObjectStorage
 
 
@@ -34,6 +36,8 @@ def engine():
     from app.core.database import Base
     from app.core.database import engine as app_engine
 
+    with app_engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.create_all(app_engine)
     yield app_engine
     Base.metadata.drop_all(app_engine)
@@ -70,6 +74,41 @@ class InMemoryStorage(ObjectStorage):
 @pytest.fixture
 def storage() -> InMemoryStorage:
     return InMemoryStorage()
+
+
+class FakeEmbeddingProvider(EmbeddingProvider):
+    """Deterministic bag-of-words embeddings: shared words -> shared dimensions.
+
+    Deterministic across processes (crc32, not Python's randomized hash), fast,
+    and good enough to test ranking without downloading a real model in CI.
+    """
+
+    model = "fake-embedder"
+    dimensions = 384
+
+    def _embed(self, text: str) -> list[float]:
+        vector = [0.0] * self.dimensions
+        for word in text.lower().split():
+            vector[zlib.crc32(word.encode()) % self.dimensions] += 1.0
+        return vector
+
+    def embed_passages(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(text) for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(monkeypatch):
+    """Never load a real embedding model in tests."""
+    from app.modules.ingestion import pipeline
+    from app.modules.search import service as search_service
+
+    embedder = FakeEmbeddingProvider()
+    monkeypatch.setattr(pipeline, "get_embedding_provider", lambda: embedder)
+    monkeypatch.setattr(search_service, "get_embedding_provider", lambda: embedder)
+    return embedder
 
 
 @pytest.fixture

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
+from app.integrations.embeddings import EmbeddingProvider, get_embedding_provider
 from app.integrations.storage import ObjectStorage, get_storage
 from app.modules.documents.models import Document, DocumentChunk, DocumentStatus, ProcessingJob
 from app.modules.ingestion.chunking import Chunk, chunk_pages
@@ -54,7 +55,13 @@ def claim_job(db: Session, job_id: uuid.UUID) -> ClaimedJob | None:
     return ClaimedJob(job_id=job.id, document_id=job.document_id, attempt=job.attempts)
 
 
-def _complete(db: Session, claimed: ClaimedJob, chunks: list[Chunk]) -> bool:
+def _complete(
+    db: Session,
+    claimed: ClaimedJob,
+    chunks: list[Chunk],
+    embeddings: list[list[float] | None],
+    embedding_model: str | None,
+) -> bool:
     job = db.scalar(select(ProcessingJob).where(ProcessingJob.id == claimed.job_id).with_for_update())
     if job is None or job.attempts != claimed.attempt or job.status != "processing":
         db.rollback()
@@ -71,6 +78,8 @@ def _complete(db: Session, claimed: ClaimedJob, chunks: list[Chunk]) -> bool:
                 page_end=chunk.page_end,
                 char_start=chunk.char_start,
                 char_end=chunk.char_end,
+                embedding=embeddings[index],
+                embedding_model=embedding_model,
             )
             for index, chunk in enumerate(chunks)
         ]
@@ -100,7 +109,25 @@ def _mark_failure(db: Session, claimed: ClaimedJob, error: str) -> None:
     db.commit()
 
 
-def process_document_job(job_id: uuid.UUID, storage: ObjectStorage | None = None) -> str:
+def _embed_chunks(
+    chunks: list[Chunk], embedder: EmbeddingProvider | None
+) -> tuple[list[list[float] | None], str | None]:
+    """Embeddings are an enhancement: if they fail, chunks stay keyword-searchable and
+    the document still becomes READY."""
+    try:
+        provider = embedder or get_embedding_provider()
+        vectors = provider.embed_passages([chunk.text for chunk in chunks])
+        return list(vectors), provider.model
+    except Exception:
+        logger.exception("Embedding failed - indexing chunks without vectors")
+        return [None] * len(chunks), None
+
+
+def process_document_job(
+    job_id: uuid.UUID,
+    storage: ObjectStorage | None = None,
+    embedder: EmbeddingProvider | None = None,
+) -> str:
     storage = storage or get_storage()
     with SessionLocal() as db:
         claimed = claim_job(db, job_id)
@@ -111,7 +138,8 @@ def process_document_job(job_id: uuid.UUID, storage: ObjectStorage | None = None
             data = storage.get(document.storage_key)
             pages = extract_document(data, document.source_type)
             chunks = chunk_pages(pages)
-            return "done" if _complete(db, claimed, chunks) else "stale"
+            embeddings, embedding_model = _embed_chunks(chunks, embedder)
+            return "done" if _complete(db, claimed, chunks, embeddings, embedding_model) else "stale"
         except ExtractionError as exc:
             _mark_failure(db, claimed, str(exc))
             return "failed"

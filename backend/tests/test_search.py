@@ -100,9 +100,68 @@ def test_stopword_only_query_returns_empty(client, storage):
     assert response.json()["results"] == []
 
 
-def test_semantic_mode_not_available_yet(client):
+def test_semantic_search_finds_nearest_chunk(client, storage):
     tokens = register(client)
     workspace_id = default_workspace(client, tokens)
-    response = search(client, tokens, workspace_id, "anything", mode="semantic")
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "SEARCH_MODE_UNAVAILABLE"
+    target = ingest(client, storage, tokens, workspace_id, "postgres indexing strategies for databases")
+    ingest(client, storage, tokens, workspace_id, "react components and hooks for interfaces")
+
+    response = search(client, tokens, workspace_id, "postgres indexing", mode="semantic")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["results"]
+    assert body["results"][0]["document_id"] == target
+
+
+def test_hybrid_search_returns_results(client, storage):
+    tokens = register(client)
+    workspace_id = default_workspace(client, tokens)
+    ingest(client, storage, tokens, workspace_id, "postgres indexing strategies")
+
+    response = search(client, tokens, workspace_id, "postgres indexing", mode="hybrid")
+    assert response.status_code == 200, response.text
+    assert response.json()["results"]
+
+
+def test_rrf_fusion_prefers_items_in_both_lists():
+    from app.modules.search.service import _Hit, rrf_fuse
+
+    a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+
+    def hit(chunk_id, snippet="plain"):
+        return _Hit(
+            chunk_id=chunk_id,
+            document_id=uuid.uuid4(),
+            title="t",
+            source_type="text",
+            page_number=None,
+            snippet=snippet,
+            score=0.0,
+        )
+
+    keyword = [hit(a), hit(b, snippet="<mark>keyword</mark>")]
+    semantic = [hit(b, snippet="plain"), hit(c, snippet="plain")]
+    fused = rrf_fuse([keyword, semantic])
+
+    assert fused[0].chunk_id == b  # appears in both lists -> highest score
+    assert {h.chunk_id for h in fused} == {a, b, c}
+    assert fused[0].snippet == "<mark>keyword</mark>"  # presentation fields prefer the first list
+
+
+def test_chunk_without_embedding_still_keyword_searchable(client, storage):
+    from sqlalchemy import update
+
+    tokens = register(client)
+    workspace_id = default_workspace(client, tokens)
+    ingest(client, storage, tokens, workspace_id, "postgres indexing strategies")
+
+    from app.core.database import SessionLocal
+    from app.modules.documents.models import DocumentChunk
+
+    with SessionLocal() as db:
+        db.execute(update(DocumentChunk).values(embedding=None))
+        db.commit()
+
+    # keyword search is the floor - it must work with no embeddings at all
+    assert search(client, tokens, workspace_id, "postgres").json()["results"]
+    assert search(client, tokens, workspace_id, "postgres", mode="semantic").json()["results"] == []

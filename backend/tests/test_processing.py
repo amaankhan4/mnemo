@@ -108,6 +108,43 @@ def test_failure_becomes_final_after_max_attempts(client, storage):
     assert _document(uuid.UUID(body["document_id"])).status == DocumentStatus.FAILED
 
 
+def test_chunks_are_embedded_with_model_recorded(client, storage, fake_embedder):
+    tokens = register(client)
+    workspace_id = default_workspace(client, tokens)
+    body = upload(client, tokens, workspace_id)
+
+    assert process_document_job(uuid.UUID(body["job_id"]), storage=storage) == "done"
+
+    with _session() as db:
+        chunk = db.scalars(select(DocumentChunk)).first()
+        assert chunk.embedding is not None
+        assert len(chunk.embedding) == fake_embedder.dimensions
+        assert chunk.embedding_model == fake_embedder.model
+
+
+def test_embedding_failure_does_not_fail_ingestion(client, storage):
+    class BrokenEmbedder:
+        model = "broken"
+        dimensions = 384
+
+        def embed_passages(self, texts):
+            raise RuntimeError("model exploded")
+
+        def embed_query(self, text):
+            raise RuntimeError("model exploded")
+
+    tokens = register(client)
+    workspace_id = default_workspace(client, tokens)
+    body = upload(client, tokens, workspace_id)
+
+    assert process_document_job(uuid.UUID(body["job_id"]), storage=storage, embedder=BrokenEmbedder()) == "done"
+
+    assert _document(uuid.UUID(body["document_id"])).status == DocumentStatus.READY
+    with _session() as db:
+        chunk = db.scalars(select(DocumentChunk)).first()
+        assert chunk.embedding is None  # keyword search still works
+
+
 # --- lease / fencing --------------------------------------------------------
 
 
@@ -138,7 +175,7 @@ def test_stale_attempt_cannot_write(client, storage):
         assert newer is not None and newer.attempt == 2
 
         # The stale worker (attempt 1) tries to write results - fencing rejects it.
-        assert _complete(db, stale, []) is False
+        assert _complete(db, stale, [], [], None) is False
         assert db.scalars(select(DocumentChunk)).all() == []
 
 
