@@ -167,5 +167,13 @@ After the round-1 counters, Amaan said "continue", so the proposed design is loc
 - Search: semantic mode = pgvector cosine distance (score = 1 - distance); hybrid = **RRF (k=60)** over the keyword + semantic candidate lists - rank-based fusion needs no calibration between incomparable scores. Hybrid `total` is the fused candidate count (documented approximation).
 - Tests: 62 passing, including a deterministic bag-of-words fake embedder (crc32 buckets) so CI never downloads a model.
 
+### Entry 015 - 2026-12-24 - Search evaluation set (first run)
+
+- Built: `backend/eval/` - `dataset.json` (8 documents, 10 labelled queries with graded relevance 2/1), `metrics.py` (recall@k, MRR, nDCG@k), `run_eval.py` (ingests through the real upload + processing pipeline into an isolated "Eval" workspace and compares keyword vs semantic vs hybrid). Metric unit tests added.
+- Results (10 queries): keyword R@5=0.250 MRR=0.300 nDCG@10=0.283; semantic R@5=1.000 MRR=1.000 nDCG@10=0.996; hybrid identical to semantic.
+- Honest reading: the corpus is too small and too easy - with 8 documents and mostly one relevant document per query, semantic retrieval saturates and hybrid cannot show any benefit over it. Keyword loses on paraphrased queries (expected) and wins where exact terms exist ("gin index").
+- Lesson: an evaluation that everyone passes discriminates nothing. The next iteration needs more documents, distractor documents that share vocabulary, and queries where exact-term matching matters - only then can "hybrid beats both" be claimed or rejected.
+- Tests: 66 passing.
+
 
 

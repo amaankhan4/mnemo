@@ -1,0 +1,78 @@
+{
+  "documents": [
+    {
+      "title": "PostgreSQL Full-Text Search",
+      "text": "PostgreSQL ships a complete full-text search engine. A document is converted to a tsvector: a sorted list of normalized lexemes, each tagged with positions and weights. Queries use tsquery, which combines lexemes with AND, OR, NOT and phrase operators. The to_tsvector function applies the language configuration, removing stop words like 'the' and stemming words such as 'indexing' to 'index'. The GIN index makes matching fast: it maps each lexeme to the rows that contain it, so a query only touches candidate rows instead of scanning the table. Ranking functions like ts_rank_cd score how often and how closely the query terms appear, and ts_headline highlights the matching fragments in the original text. This whole stack works without any machine learning model, which makes it the reliable floor for a search system."
+    },
+    {
+      "title": "Vector Databases and pgvector",
+      "text": "Embeddings turn text into points in a high-dimensional space, where similar meanings land close together. A vector database stores these points and answers nearest-neighbour questions: given a query embedding, return the most similar stored vectors. Similarity is usually cosine distance or inner product. Exact search compares the query against every vector, which does not scale; approximate indexes like HNSW build a navigable graph so a search visits only a small fraction of the data, trading a little recall for large speed gains. pgvector brings this to PostgreSQL: a vector column type, distance operators, and index support. Keeping vectors in the same database as the relational data means one transaction boundary, one backup, and joins between semantic matches and ordinary filters."
+    },
+    {
+      "title": "Python Asyncio Basics",
+      "text": "Asyncio is Python's library for cooperative concurrency. The event loop runs callbacks and coroutines on a single thread, switching between tasks whenever one awaits something like network IO. A coroutine declared with async def runs only when scheduled on the loop, typically with asyncio.run or a task group. Because tasks yield at await points, two requests can interleave while waiting for a database or an HTTP call. The catch: any blocking call, such as heavy CPU work or synchronous file reads, freezes the loop and starves every other task; such work belongs in a thread or process pool. Structured concurrency with TaskGroup ensures child tasks are awaited and errors propagate cleanly."
+    },
+    {
+      "title": "React State Management",
+      "text": "React components re-render when their state changes. Local state via useState is enough for a single component; useContext lifts shared values across a tree without prop drilling; useReducer centralizes complex transitions into pure functions. For server data, caching libraries such as React Query handle fetch, retry and invalidation, which is a different problem from UI state. The common mistake is storing derived values in state: compute them instead during render. When context grows large, split it by concern, because every consumer re-renders when the provided value changes. For global app state that outlives pages, a small external store or the URL itself is often more robust than a deeply nested provider tree."
+    },
+    {
+      "title": "Sourdough Bread Baking",
+      "text": "A sourdough loaf depends on a lively starter, a community of wild yeast and bacteria. Feed it flour and water, and once it doubles reliably it is strong enough to leaven dough. During bulk fermentation the gluten develops and gas accumulates; folds strengthen the structure. Shaping tension matters, because a tight surface holds gas like a balloon. Proofing continues cold in the fridge for flavour. Why would bread fail to rise? Dead starter, dough left too cold for too long, or a rough shaping that tore the surface. Bake in a preheated Dutch oven: trapped steam keeps the crust flexible while the loaf expands, then a dry second phase browns the crust and sets the crumb."
+    },
+    {
+      "title": "Docker Compose for Development",
+      "text": "Docker Compose describes a set of services in one YAML file: each service gets an image, environment, ports and volumes. Named volumes persist database data across restarts; bind mounts share source code with a container. depends_on only orders startup, it does not wait for a service to be healthy, so healthchecks plus a condition are needed when one service must accept connections before another starts. A common local stack: API, worker, PostgreSQL, Redis and an object store. Keep secrets in an env file excluded from version control, and let the same compose file run both development and a simple production deployment. When a port is already allocated, something on the host is already listening - find it before remapping."
+    },
+    {
+      "title": "Sleep and Memory",
+      "text": "Sleep is not downtime for the brain. During slow-wave sleep, the hippocampus replays patterns recorded during the day to the cortex, consolidating them into long-term memory; REM sleep supports emotional processing and creative association. Studies show that people who sleep after learning recall more than equally rested-awake controls, and that cutting sleep harms retention of exactly the material learned that day. Caffeine and late light delay sleep onset, shrinking the deep-sleep window. For exams, the practical advice follows: spaced repetition during the day, then a full night's sleep - the consolidation happens while you are unconscious."
+    },
+    {
+      "title": "Home Coffee Brewing",
+      "text": "Pour-over coffee is mostly about extraction. Grind size controls surface area: finer grinds extract faster, coarser grinds slower. Water temperature around 92-96 degrees, a ratio of roughly 1:16 coffee to water, and an even pour produce a balanced cup. Bitterness signals over-extraction - usually too fine a grind, water too hot, or too long a brew; sourness signals under-extraction. Adjust one variable at a time: change the grind, keep everything else fixed, taste. A scale beats a scoop because mass is the only reliable measure. Fresh beans degas for a few days after roasting; too fresh means bubbling and uneven extraction."
+    }
+  ],
+  "queries": [
+    {
+      "query": "full text search ranking in postgres",
+      "relevant": { "PostgreSQL Full-Text Search": 2, "Vector Databases and pgvector": 1 }
+    },
+    {
+      "query": "how do embeddings find similar documents",
+      "relevant": { "Vector Databases and pgvector": 2, "PostgreSQL Full-Text Search": 1 }
+    },
+    {
+      "query": "why is my bread not rising",
+      "relevant": { "Sourdough Bread Baking": 2 }
+    },
+    {
+      "query": "container orchestration for local development",
+      "relevant": { "Docker Compose for Development": 2 }
+    },
+    {
+      "query": "does sleep affect remembering things",
+      "relevant": { "Sleep and Memory": 2 }
+    },
+    {
+      "query": "how to make coffee taste less bitter",
+      "relevant": { "Home Coffee Brewing": 2 }
+    },
+    {
+      "query": "react hooks for global state",
+      "relevant": { "React State Management": 2 }
+    },
+    {
+      "query": "async event loop python",
+      "relevant": { "Python Asyncio Basics": 2 }
+    },
+    {
+      "query": "gin index",
+      "relevant": { "PostgreSQL Full-Text Search": 2, "Vector Databases and pgvector": 1 }
+    },
+    {
+      "query": "keeping services in sync with volumes and startup order",
+      "relevant": { "Docker Compose for Development": 2 }
+    }
+  ]
+}
