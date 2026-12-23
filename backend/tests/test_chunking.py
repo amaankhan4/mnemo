@@ -22,13 +22,13 @@ def test_long_document_produces_multiple_chunks():
 def test_page_ranges_never_go_backwards():
     pages = [_page(("word " * 400).strip(), number=number) for number in range(1, 6)]
     chunks = chunk_pages(pages)
-    for previous, current in zip(chunks, chunks[1:]):
+    for previous, current in zip(chunks, chunks[1:], strict=False):
         assert (current.page_start or 0) >= (previous.page_start or 0)
 
 
 def test_offsets_are_monotonic():
     chunks = chunk_pages([_page("paragraph " * 50), _page("second page " * 50, number=2)])
-    for previous, current in zip(chunks, chunks[1:]):
+    for previous, current in zip(chunks, chunks[1:], strict=False):
         assert current.char_start >= previous.char_start
 
 

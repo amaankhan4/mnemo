@@ -19,3 +19,12 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
 )
+
+# The dispatcher loop: every minute, recover abandoned jobs and enqueue everything
+# that is pending. This is the outbox relay - the API never talks to the broker.
+celery_app.conf.beat_schedule = {
+    "sweep-jobs": {
+        "task": "ingestion.sweep_jobs",
+        "schedule": 60.0,
+    },
+}

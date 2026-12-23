@@ -143,5 +143,14 @@ After the round-1 counters, Amaan said "continue", so the proposed design is loc
 - Resolution (Amaan): restored the dispatch query and added `db.flush()` before it. 49 tests green.
 - Lesson: with `autoflush=False`, ORM changes are invisible to the next SQL statement until flush; and deriving a dispatch list from DB state (one rule) beats appending from control flow (two sources that drift).
 
+### Entry 012 - 2026-12-23 - Dispatcher wiring + keyword search foundation
+
+- Built: Celery beat schedule (`sweep-jobs` every 60s - the outbox relay; the API never talks to the broker) + dispatcher tests. Search module: `POST /search` with `websearch_to_tsquery`, `ts_rank_cd` ranking, `ts_headline` snippets, filters (collection_ids, document_types, created_after), pagination with total.
+- Schema: `document_chunks.search_vector` is a Postgres **generated column** (`to_tsvector('english', text)`) with a GIN index - the DB keeps it in sync, application code cannot forget to update it.
+- Decisions: `websearch_to_tsquery` (never raises on user input, supports quotes/OR); `semantic`/`hybrid` modes return `400 SEARCH_MODE_UNAVAILABLE` until embeddings exist; search is workspace-scoped and only returns chunks of READY documents.
+- Bugs fixed (mechanical): `ts_headline` has no `Ellipsis` option (DataError) - removed; zip strict + line length lint.
+- Tests: 57 passing.
+- Open: embeddings + pgvector + RRF hybrid ranking, URL import, OCR.
+
 
 

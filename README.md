@@ -75,6 +75,15 @@ npm install
 npm run dev                    # http://localhost:5173, proxies /api to :8000
 ```
 
+## Workers (needed to process uploads)
+
+```bash
+cd backend
+.venv\Scripts\activate
+celery -A app.workers.celery_app worker --pool=solo -l info   # Windows requires --pool=solo
+celery -A app.workers.celery_app beat -l info                 # dispatcher: enqueues pending jobs, recovers stale ones
+```
+
 ## Learning log
 
 This project is built with a documented learning loop: every architecture question, decision,

@@ -200,7 +200,13 @@ def test_sweeper_fails_job_after_max_attempts(client):
     workspace_id = default_workspace(client, tokens)
     body = upload(client, tokens, workspace_id)
     job_id = uuid.UUID(body["job_id"])
-    _set_job(job_id, status="processing", attempts=3, max_attempts=3, lease_expires_at=datetime.now(UTC) - timedelta(minutes=1))
+    _set_job(
+        job_id,
+        status="processing",
+        attempts=3,
+        max_attempts=3,
+        lease_expires_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
 
     assert job_id not in sweep_jobs()
 
