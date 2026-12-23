@@ -132,4 +132,16 @@ After the round-1 counters, Amaan said "continue", so the proposed design is loc
 - Rule now: learning-worthy bugs (logic/design/data/concurrency/security) -> AI stops and hands over the error + code. Mechanical noise -> AI fixes and logs.
 - Replay: fixed bugs from Entries 005 and 009 (metadata-empty bug, ConflictError contract bug) are queued for replay on the `learn/` branch whenever Amaan wants the exercise.
 
+### Entry 011 - 2026-12-22 - OPEN break: sweeper test fails (waiting for Amaan)
+
+- Symptom: `test_sweeper_requeues_expired_lease` fails - `sweep_jobs()` returns `[]` although the expired lease row exists.
+- Evidence: the row is `status='processing'`, `lease_expires_at` one minute in the past (verified by direct SELECT); the expired-lease query does find it; the dispatch list is empty.
+- Where: `backend/app/modules/ingestion/pipeline.py`, `sweep_jobs()` - ORM objects are mutated in a loop, then a second SELECT runs in the same transaction before `commit()`.
+- Hint given: check `SessionLocal`'s configuration in `app/core/database.py`; what does the second SELECT see before commit?
+- Status: WAITING for Amaan's fix (middle-mode rule). Not fixed by the AI. Work in this slice is uncommitted until the suite is green.
+- Attempt 1 (Amaan): appended in the loop and removed the dispatch query -> `test_sweeper_dispatches_pending_jobs` failed (fresh pending jobs never enter the expired loop); also `job.status` checks after assignment read in-memory values, making some branches dead code.
+- Resolution (Amaan): restored the dispatch query and added `db.flush()` before it. 49 tests green.
+- Lesson: with `autoflush=False`, ORM changes are invisible to the next SQL statement until flush; and deriving a dispatch list from DB state (one rule) beats appending from control flow (two sources that drift).
+
+
 

@@ -15,7 +15,8 @@ class Settings(BaseSettings):
     refresh_family_max_days: int = 90
 
     database_url: str = "postgresql+psycopg://mnemo:mnemo@localhost:5432/mnemo"
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = "redis://localhost:6379/1"
+    job_lease_minutes: int = 5
 
     object_storage_endpoint: str = "http://localhost:9000"
     object_storage_access_key: str = "mnemo"

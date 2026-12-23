@@ -12,6 +12,9 @@ class ObjectStorage(ABC):
     def put(self, key: str, data: bytes, content_type: str) -> None: ...
 
     @abstractmethod
+    def get(self, key: str) -> bytes: ...
+
+    @abstractmethod
     def delete(self, key: str) -> None: ...
 
     @abstractmethod
@@ -32,6 +35,10 @@ class S3ObjectStorage(ObjectStorage):
 
     def put(self, key: str, data: bytes, content_type: str) -> None:
         self._client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+
+    def get(self, key: str) -> bytes:
+        response = self._client.get_object(Bucket=self._bucket, Key=key)
+        return response["Body"].read()
 
     def delete(self, key: str) -> None:
         self._client.delete_object(Bucket=self._bucket, Key=key)
