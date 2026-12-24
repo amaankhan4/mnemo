@@ -3,86 +3,206 @@
 **Save anything. Find everything. Understand your knowledge.**
 
 Mnemo is a multi-tenant personal knowledge vault: store everything you read, write and collect -
-PDFs, documents, images, web pages, notes - and find it again with hybrid search, or ask questions
-across it with an optional AI assistant that cites its sources.
+PDFs, documents, web pages, notes - and find it again. The goal is a single codebase that runs in
+the cloud or on your own machine, with keyword, semantic and hybrid search that works without any
+AI provider, plus an optional AI assistant that answers questions across your knowledge and cites
+its sources.
 
 The name comes from Mnemosyne, the Greek titan of memory.
 
-## What it does
+> **Project state:** under active development. The backend ingestion and retrieval core works end
+> to end and is covered by tests; the frontend is an early auth/dashboard/collections shell. See
+> [Status](#status) for what is implemented and what is planned.
 
-- **Ingestion** - upload files, import URLs, write notes; extraction, OCR, normalization, chunking and indexing run asynchronously.
-- **Search** - full-text, semantic (local embeddings) and hybrid ranking, with filters and pagination. Works fully without AI.
-- **AI assistant** *(optional)* - cross-document questions with backend-validated citations; bring your own provider (OpenAI, Gemini, Ollama) or use the platform default.
-- **Organization** - workspaces, collections, tags, topics, related documents, duplicate detection.
-- **Platform** - usage quotas (e.g. 2 free AI questions/day), Redis-backed rate limiting, token/cost tracking, audit logs.
-- **Collaboration** - share collections with role-based permissions.
+## What works today
+
+- **Authentication** - email/password registration and login, short-lived JWT access tokens
+  (15 min), opaque refresh tokens stored hashed with rotation, reuse detection (a reused token
+  revokes the whole token family), idle and absolute expiry, logout.
+- **Workspaces and tenancy** - workspaces with owner/member roles; the client selects a workspace
+  per request via `X-Workspace-Id`. Every data access is scoped to the request's workspace and
+  foreign-workspace resources return `404`; cross-tenant isolation is covered by tests.
+- **Collections and documents** - collection CRUD; document upload (`202 Accepted` with a
+  processing job), status polling, listing, deletion. Upload validates magic bytes (PDF, DOCX,
+  plain text), caps file size, and deduplicates by content hash (`409 DUPLICATE_DOCUMENT` with the
+  existing document id).
+- **Crash-safe ingestion pipeline** - Celery worker plus beat dispatcher over a Postgres
+  `processing_jobs` ledger: leased jobs with attempt fencing, retry limits, stale-job sweep
+  recovery, idempotent chunk replacement. PDF (PyMuPDF), DOCX (python-docx) and text extraction;
+  structure-aware chunking with page ranges and character offsets, versioned.
+- **Embeddings** - local ONNX model via fastembed (`BAAI/bge-small-en-v1.5`, 384 dimensions)
+  behind an `EmbeddingProvider` interface; vectors live in pgvector with an HNSW cosine index. If
+  embedding fails, the document still becomes `READY` and remains keyword-searchable - AI is an
+  enhancement, never a dependency.
+- **Search** (`POST /api/v1/search`) - three modes with filters (collections, document types,
+  created after) and pagination:
+  - `keyword` - Postgres full-text search (generated `tsvector` column + GIN index,
+    `websearch_to_tsquery`, `ts_rank_cd`, `<mark>`-highlighted snippets).
+  - `semantic` - pgvector cosine distance over chunk embeddings.
+  - `hybrid` - Reciprocal Rank Fusion (`k=60`) over the keyword and semantic candidate lists.
+- **Search evaluation harness** - `backend/eval/`: a labelled corpus and queries, Recall@k, MRR
+  and nDCG@k metrics, and a runner that ingests the corpus through the real pipeline and compares
+  all three search modes.
+- **Engineering basics** - 66 pytest tests (including cross-tenant isolation), ruff lint, Alembic
+  migrations, Docker Compose for local infrastructure, GitHub Actions workflow.
+
+## Planned (not built yet)
+
+- **Vault UI** - upload, document list/detail, and search in the React app. Today the frontend
+  only has login/register, workspace switching, and collection listing/creation/deletion.
+- **AI assistant** - provider abstraction (OpenAI / Gemini / Ollama or platform default), RAG
+  over retrieved chunks, backend-validated citations, token/cost tracking.
+- **More ingestion** - URL import with SSRF protection, notes, OCR for images (image uploads are
+  currently rejected because OCR is not configured).
+- **Platform** - quota reservation (Redis fast path + Postgres ledger), rate limiting, plans,
+  audit logs.
+- **Organization and collaboration** - tags, topics, related documents, sharing collections with
+  role-based permissions.
+- **Deployment** - Dockerfiles for app/worker/frontend, full self-hosted stack, cloud deployment
+  path, and verified S3/MinIO integration in automated tests. `docker-compose.yml` today only
+  covers local development infrastructure.
+- **Hardening** - Row-Level Security as a database-level tenancy backstop, streaming upload
+  handling, and a larger, harder search evaluation set.
 
 ## Architecture
 
-A modular monolith - one deployable backend with six modules, not microservices:
+A modular monolith - one deployable backend, not microservices:
 
 | Module | Responsibility |
 | --- | --- |
-| Identity | auth, users, memberships, permissions |
-| Knowledge | spaces, collections, documents, versions, tags |
-| Ingestion | extraction, OCR, normalization, chunking |
-| Retrieval | keyword search, vectors, hybrid ranking, filters |
-| AI | RAG, provider abstraction, citations, usage |
-| Platform | quotas, rate limits, plans, audit, observability |
+| `auth` | registration, login, JWT access tokens, rotating refresh tokens |
+| `workspaces` | workspaces, memberships, per-request workspace context |
+| `collections` | collection CRUD scoped to a workspace |
+| `documents` | upload, validation, deduplication, metadata, status, deletion |
+| `ingestion` | extraction, chunking, embedding, leased/fenced job pipeline |
+| `search` | keyword, semantic and hybrid retrieval with filters and snippets |
+
+Cross-cutting pieces live in `app/core` (settings, database session, auth/workspace dependencies,
+exceptions, security) and `app/workers` (Celery app, tasks, beat schedule). External services sit
+behind interfaces in `app/integrations`:
+
+- `EmbeddingProvider` -> `FastEmbedProvider` (local ONNX; tests use a deterministic fake).
+- `ObjectStorage` -> `S3ObjectStorage` (boto3, S3-compatible). Tests use an in-memory fake; a live
+  MinIO integration run is still on the todo list.
+
+Metadata, chunks and vectors live in Postgres; original files live in object storage.
 
 | Layer | Technology |
 | --- | --- |
 | Backend | Python 3.12+ / FastAPI / SQLAlchemy 2 / Alembic |
-| Data | PostgreSQL 17 + pgvector, Redis |
-| Jobs | Celery (Redis broker), Postgres job ledger |
-| Files | S3-compatible object storage (MinIO self-hosted) |
+| Data | PostgreSQL 17 + pgvector, Redis (Celery broker) |
+| Jobs | Celery, Postgres job ledger |
+| Embeddings | fastembed (ONNX), `BAAI/bge-small-en-v1.5` (384 dims) |
+| Files | S3-compatible object storage (MinIO in local Compose) |
 | Frontend | React + TypeScript + Vite + Tailwind |
-| Testing | Pytest, HTTPX, Locust |
+| Testing | pytest, HTTPX, evaluation harness |
 
-## Cloud and self-hosted
-
-One codebase, two deployment modes: the same Docker images, database schema, API contracts and
-application logic run both as a managed cloud service and as a self-hosted stack
-(Docker Compose with PostgreSQL, Redis, MinIO and an optional Ollama profile).
-Deployment-specific behavior lives in configuration, never in forked code.
+Design principles: every knowledge row carries `workspace_id` and is only reachable through the
+request's workspace context; background jobs are leased and fenced in Postgres; AI features are
+optional enhancements and never required for ingestion, keyword/semantic search, or organization.
+Deployment-specific behavior is configured through environment variables, never forked code.
 
 ## Repository layout
 
 ```
-backend/    FastAPI app - core, modules (auth, workspaces, collections, ingestion, ...), workers, tests
-frontend/   React + TypeScript + Vite
-deployment/ Dockerfiles, compose stacks, scripts
-docs/       architecture notes and the learning log
+backend/    FastAPI app, workers, Alembic migrations, tests, eval harness
+frontend/   React + TypeScript + Vite (early UI shell)
+docs/       learning log and architecture decisions
+.github/    CI workflow
+docker-compose.yml   local Postgres (pgvector), Redis, MinIO
 ```
 
 ## Quick start (development)
 
-```bash
-# 1. infrastructure
-docker compose up -d postgres redis minio
+Prerequisites: Python 3.12+, Node.js (recent LTS), Docker with Compose.
 
-# 2. backend
+### 1. Infrastructure
+
+```bash
+docker compose up -d postgres redis minio
+```
+
+- Postgres is `pgvector/pgvector:pg17` on `localhost:5432` (user/password/db: `mnemo`/`mnemo`/`mnemo`).
+- Redis is on `localhost:6379`.
+- MinIO is on `localhost:9000`, console at http://localhost:9001 (`mnemo` / `mnemo-secret`).
+  Uploads store originals through the S3-compatible API, so create the bucket named
+  `knowledge-vault` in the MinIO console (or set `OBJECT_STORAGE_BUCKET` to an existing bucket)
+  before uploading. Note that the S3 adapter has not yet been exercised against MinIO in this
+  repository's test suite - tests use an in-memory storage fake.
+
+### 2. Backend
+
+```bash
 cd backend
 python -m venv .venv
 .venv\Scripts\activate          # Windows;  source .venv/bin/activate on Linux/macOS
 pip install -e ".[dev]"
-alembic upgrade head
-uvicorn app.main:app --reload   # docs at http://localhost:8000/docs
-
-# 3. frontend
-cd frontend
-npm install
-npm run dev                    # http://localhost:5173, proxies /api to :8000
+alembic upgrade head            # includes CREATE EXTENSION IF NOT EXISTS vector
+uvicorn app.main:app --reload   # http://localhost:8000, docs at /docs
 ```
 
-## Workers (needed to process uploads)
+Defaults in `app/core/config.py` match the Compose stack. Override settings with environment
+variables or a `backend/.env` file - see [`.env.example`](.env.example) for the available settings
+(`SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, storage credentials, `EMBEDDING_MODEL`, ...).
+
+### 3. Workers (needed to process uploads)
+
+Uploads are accepted immediately (`202 Accepted`) but stay `pending` until a worker processes the
+job; beat dispatches jobs and recovers stale ones.
 
 ```bash
 cd backend
 .venv\Scripts\activate
 celery -A app.workers.celery_app worker --pool=solo -l info   # Windows requires --pool=solo
-celery -A app.workers.celery_app beat -l info                 # dispatcher: enqueues pending jobs, recovers stale ones
+celery -A app.workers.celery_app beat -l info                 # dispatcher/sweeper
 ```
+
+The first real embedding call downloads the `BAAI/bge-small-en-v1.5` ONNX model from Hugging Face
+and caches it locally; after that, embedding runs offline.
+
+### 4. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev                     # http://localhost:5173, proxies /api to :8000
+```
+
+The UI currently supports register/login, workspace switching, and creating/deleting collections.
+Upload and search screens are not built yet - use the API docs at http://localhost:8000/docs or
+the `curl`-friendly endpoints to try ingestion and search.
+
+## Tests and evaluation
+
+From `backend/` (Windows paths shown; use `python` on Linux/macOS):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check app tests eval
+```
+
+Tests expect PostgreSQL on `localhost:5432` with the `mnemo` credentials from Compose (they create
+and reset a separate `mnemo_test` database, enable the `vector` extension, and replace embeddings
+with a deterministic fake so no model download is needed). CI runs lint and tests against
+`pgvector/pgvector:pg17` on every push and pull request.
+
+### Search evaluation
+
+```powershell
+.\.venv\Scripts\python.exe -m eval.run_eval
+```
+
+This ingests `eval/dataset.json` through the real upload + processing pipeline into a dedicated
+`Eval` workspace in your configured dev database, runs each labelled query in keyword, semantic
+and hybrid mode, and prints Recall@k, MRR and nDCG@10 per query and in aggregate. It uses the real
+embedding model.
+
+The current dataset is deliberately small (8 documents, 10 queries, mostly one relevant document
+per query). It is a smoke harness, not a benchmark: semantic and hybrid currently saturate at the
+top of the scale and tie, so the results should not be used to claim hybrid search is better than
+either alternative. A harder dataset - more documents, vocabulary-sharing distractors, and queries
+where exact identifiers matter - is planned. Metric definitions live in `eval/metrics.py` and are
+unit-tested.
 
 ## Learning log
 
@@ -91,5 +211,13 @@ counter-argument, bug and fix is traced in [`docs/learning-log.md`](docs/learnin
 
 ## Status
 
-- Sprint 1 - foundation: **complete** (auth with rotating refresh tokens, workspaces, collections, tenant isolation, tests, CI).
-- Sprint 2 - ingestion: in progress.
+- **Sprint 1 - foundation: complete.** Auth with rotating refresh tokens, workspaces, collections,
+  tenant isolation, tests, CI.
+- **Sprint 2 - ingestion and keyword search: complete.** Async leased/fenced pipeline, extractors,
+  structure-aware chunking, Postgres full-text search.
+- **Sprint 3 - embeddings, semantic/hybrid search, evaluation harness: complete (backend).**
+  fastembed provider, pgvector + HNSW, RRF hybrid search, eval metrics + dataset.
+- **Frontend: early shell.** Auth, workspace switching, collections; no upload/search UI yet.
+- **Deployment: local dev Compose only.** No application Dockerfiles or live demo yet.
+- **Next:** vault UI (upload + search), AI provider abstraction + RAG with validated citations,
+  URL import with SSRF protection, quota/rate limiting, deployment stacks.
