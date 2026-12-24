@@ -3,16 +3,55 @@
 **Save anything. Find everything. Understand your knowledge.**
 
 Mnemo is a multi-tenant personal knowledge vault: store everything you read, write and collect -
-PDFs, documents, web pages, notes - and find it again. The goal is a single codebase that runs in
-the cloud or on your own machine, with keyword, semantic and hybrid search that works without any
-AI provider, plus an optional AI assistant that answers questions across your knowledge and cites
-its sources.
-
-The name comes from Mnemosyne, the Greek titan of memory.
+PDFs, documents, web pages, notes - and find it again. The name comes from Mnemosyne, the Greek
+titan of memory.
 
 > **Project state:** under active development. The backend ingestion and retrieval core works end
 > to end and is covered by tests; the frontend is an early auth/dashboard/collections shell. See
 > [Status](#status) for what is implemented and what is planned.
+
+## What is Mnemo?
+
+Your knowledge is scattered: PDFs in a downloads folder, documents across directories, notes in a
+different app, useful pages bookmarked and never found again. Searching across all of it usually
+means handing your private files to a third-party service, paying for AI features you may not
+want, and settling for whatever search it offers.
+
+Mnemo is the alternative: a **personal knowledge vault** you can host yourself or use as a
+managed service. Save anything you want to remember, and find it again by keyword, by meaning, or
+both. Optionally connect an AI provider to ask questions across everything you have saved and get
+answers with citations pointing back to the source passages.
+
+It is built for individuals, students, researchers and small teams who accumulate documents and
+notes and want a searchable, private knowledge base they control.
+
+### How it fits together
+
+```
+Upload a file  (URL import, notes, images: planned)
+      │
+      ▼
+Ingestion pipeline - Celery worker + Postgres job ledger
+validate → extract text → structure-aware chunking → embed locally
+      │
+      ├──► Postgres: document metadata, chunks, full-text index, vectors
+      └──► S3-compatible storage: original files
+      │
+      ▼
+Search: keyword · semantic · hybrid   (planned: AI answers with validated citations)
+```
+
+### Principles
+
+- **Works without AI.** Keyword and semantic search (using a local embedding model) need no API
+  key and no LLM provider. When AI is configured, it is an enhancement on top of retrieval.
+- **Your data stays yours.** Embeddings run locally, original files live in object storage you
+  control, and the stack is designed to be self-hosted.
+- **One codebase, cloud or self-hosted.** The same API, schema and application logic serve both
+  deployments; behavior differs only through configuration.
+- **Degrades gracefully.** Embedding failures never block ingestion or keyword search.
+- **Tenant isolation by default.** Every document, chunk and search result belongs to a workspace,
+  enforced at the data-access layer and covered by cross-tenant tests.
 
 ## What works today
 
