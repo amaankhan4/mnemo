@@ -1,0 +1,208 @@
+# Production deployment for a single Docker host (cloud VM or self-hosted server).
+#
+# Usage:
+#   cp .env.production.example .env.production    # fill in every required value
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Required variables (Compose fails fast when unset or empty):
+#   MNEMO_DOMAIN, SECRET_KEY (>= 32 chars), POSTGRES_PASSWORD,
+#   OBJECT_STORAGE_ENDPOINT, OBJECT_STORAGE_ACCESS_KEY, OBJECT_STORAGE_SECRET_KEY,
+#   OBJECT_STORAGE_BUCKET
+#
+# Only the web container (Caddy) publishes host ports (80/tcp, 443/tcp, 443/udp).
+# PostgreSQL, Redis and the API are reachable only on the internal Compose network.
+# Object storage is external (Cloudflare R2, Backblaze B2, MinIO, ...). See docs/deployment.md.
+name: mnemo-prod
+
+x-app-env: &app-env
+  APP_ENV: production
+  DEPLOYMENT_MODE: ${DEPLOYMENT_MODE:-self_hosted}
+  SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY to at least 32 random characters}
+  ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-15}
+  REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-30}
+  REFRESH_FAMILY_MAX_DAYS: ${REFRESH_FAMILY_MAX_DAYS:-90}
+  DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:-mnemo}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-mnemo}"
+  REDIS_URL: redis://redis:6379/0
+  JOB_LEASE_MINUTES: ${JOB_LEASE_MINUTES:-5}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-50}
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+  EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-384}
+  OBJECT_STORAGE_ENDPOINT: ${OBJECT_STORAGE_ENDPOINT:?Set OBJECT_STORAGE_ENDPOINT to the S3-compatible endpoint URL}
+  OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+  OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?Set OBJECT_STORAGE_ACCESS_KEY}
+  OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Set OBJECT_STORAGE_SECRET_KEY}
+  OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:?Set OBJECT_STORAGE_BUCKET to an existing bucket}
+  # Same-origin behind Caddy; set only when the frontend is hosted on another origin.
+  CORS_ORIGINS: ${CORS_ORIGINS:-}
+  # The API port is not published, so only the bundled Caddy can reach it. Trust its
+  # X-Forwarded-* headers (uvicorn reads FORWARDED_ALLOW_IPS).
+  FORWARDED_ALLOW_IPS: "*"
+
+x-backend-build: &backend-build
+  context: ./backend
+  args:
+    EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-small-en-v1.5}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mnemo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-mnemo}
+    volumes:
+      - mnemo_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The Postgres processing_jobs ledger is the source of truth. If Redis restarts
+    # and loses queued messages, the dispatcher re-enqueues pending jobs on its next
+    # sweep, so persistence is not needed. noeviction makes a full Redis reject new
+    # messages instead of silently dropping queued job ids.
+    command:
+      [
+        "redis-server",
+        "--save",
+        "",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "128mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+
+  migrate:
+    build: *backend-build
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    logging: *default-logging
+
+  api:
+    build: *backend-build
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    stop_grace_period: 30s
+    logging: *default-logging
+
+  worker:
+    build: *backend-build
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app",
+        "worker",
+        "--loglevel=INFO",
+        "--concurrency=${WORKER_CONCURRENCY:-1}",
+      ]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 60s
+    logging: *default-logging
+
+  # Single beat instance: it is the dispatcher/sweeper that relays processing_jobs
+  # rows to the Celery queue every minute. Never scale this service above one replica.
+  beat:
+    build: *backend-build
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app",
+        "beat",
+        "--loglevel=INFO",
+        "--schedule=/tmp/celerybeat-schedule",
+      ]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    logging: *default-logging
+
+  web:
+    build:
+      context: ./frontend
+    environment:
+      MNEMO_DOMAIN: ${MNEMO_DOMAIN:?Set MNEMO_DOMAIN to the public hostname}
+      # Caddy request body cap for POST /api/v1/documents/upload. Keep above
+      # MAX_UPLOAD_MB plus multipart overhead; the API enforces MAX_UPLOAD_MB itself.
+      UPLOAD_BODY_LIMIT: ${UPLOAD_BODY_LIMIT:-64MB}
+    ports:
+      - "${WEB_HTTP_PORT:-80}:80"
+      - "${WEB_HTTPS_PORT:-443}:443"
+      - "${WEB_HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - mnemo_caddy_data:/tmp/caddy/data
+      - mnemo_caddy_config:/tmp/caddy/config
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    stop_grace_period: 10s
+    logging: *default-logging
+
+volumes:
+  mnemo_pgdata:
+  mnemo_caddy_data:
+  mnemo_caddy_config:

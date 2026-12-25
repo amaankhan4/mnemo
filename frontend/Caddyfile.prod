@@ -1,0 +1,87 @@
+{
+	admin off
+}
+
+# Container-local liveness endpoint for the Docker healthcheck only. It binds to
+# loopback inside the container and is never published by Compose.
+http://127.0.0.1:8081 {
+	respond /health/live "ok" 200
+	respond * "Not Found" 404
+}
+
+# Public edge. Requests to MNEMO_DOMAIN get automatically managed HTTPS
+# certificates (ACME, including HTTP -> HTTPS redirects on port 80). The domain is
+# injected by docker-compose.prod.yml. The same origin serves the built React app
+# and proxies /api and /health to the API container, so no CORS is involved.
+#
+# Access logging is discarded: paths reveal which documents and searches a user
+# touches, and a proxy-side log of them adds exposure without adding signal.
+{$MNEMO_DOMAIN} {
+	encode zstd gzip
+
+	log {
+		output discard
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Document uploads are the only large request bodies. Keep UPLOAD_BODY_LIMIT above
+	# MAX_UPLOAD_MB plus multipart overhead; the API still enforces MAX_UPLOAD_MB.
+	@uploads path /api/v1/documents/upload
+	handle @uploads {
+		request_body {
+			max_size {$UPLOAD_BODY_LIMIT:64MB}
+		}
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 300s
+				read_timeout 300s
+				write_timeout 300s
+			}
+		}
+	}
+
+	# Everything else under /api and /health is small JSON. (/health/* does not match
+	# the bare /health liveness path, so both are listed explicitly.)
+	@api path /api/* /health /health/*
+	handle @api {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8000 {
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+				read_timeout 60s
+				write_timeout 60s
+			}
+		}
+	}
+
+	# Vite emits content-hashed filenames under /assets, so they can be cached forever.
+	@assets path /assets/*
+	handle @assets {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# SPA shell: client-side routes fall back to index.html, which must not be cached.
+	handle {
+		root * /srv
+		header {
+			Cache-Control "no-cache"
+			Content-Security-Policy "default-src 'self'; base-uri 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; object-src 'none'; script-src 'self'; style-src 'self'"
+		}
+		try_files {path} /index.html
+		file_server
+	}
+}

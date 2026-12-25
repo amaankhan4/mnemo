@@ -1,14 +1,17 @@
 import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api import api_router
 from app.core.config import get_settings
+from app.core.database import engine
 from app.core.exceptions import ApiError
 
 app = FastAPI(title="Mnemo API", version="0.1.0")
@@ -76,6 +79,18 @@ async def unhandled_error_handler(request: Request, exc: Exception) -> JSONRespo
 @app.get("/health", tags=["platform"])
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/health/ready", tags=["platform"])
+def readiness(response: Response) -> dict[str, str]:
+    """Readiness probe: the API can only serve requests when PostgreSQL is reachable."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "unavailable"}
+    return {"status": "ready"}
 
 
 app.include_router(api_router, prefix="/api/v1")

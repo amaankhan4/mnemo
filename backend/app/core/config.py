@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Self
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +24,7 @@ class Settings(BaseSettings):
     object_storage_access_key: str = "mnemo"
     object_storage_secret_key: str = "mnemo-secret"
     object_storage_bucket: str = "knowledge-vault"
+    object_storage_region: str = "us-east-1"  # Cloudflare R2 expects "auto"
 
     max_upload_mb: int = 50
 
@@ -37,6 +40,15 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @model_validator(mode="after")
+    def _require_production_secret(self) -> Self:
+        """Refuse to start a production stack with the checked-in development secret."""
+        if self.app_env.strip().lower() == "production" and (
+            self.secret_key == "dev-secret-change-me" or len(self.secret_key) < 32
+        ):
+            raise ValueError("SECRET_KEY must be set to at least 32 random characters when APP_ENV=production")
+        return self
 
 
 @lru_cache

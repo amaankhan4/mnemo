@@ -82,8 +82,16 @@ Search: keyword · semantic · hybrid   (planned: AI answers with validated cita
 - **Search evaluation harness** - `backend/eval/`: a labelled corpus and queries, Recall@k, MRR
   and nDCG@k metrics, and a runner that ingests the corpus through the real pipeline and compares
   all three search modes.
-- **Engineering basics** - 66 pytest tests (including cross-tenant isolation), ruff lint, Alembic
-  migrations, Docker Compose for local infrastructure, GitHub Actions workflow.
+- **Deployment** - `docker-compose.prod.yml` runs the full stack on one host (Caddy edge serving
+  the React build with automatic HTTPS and same-origin `/api` proxying, API, worker, beat,
+  PostgreSQL + pgvector, Redis) with originals in an external S3-compatible bucket. The backend
+  image bakes in the ONNX embedding model, so production needs no Hugging Face access at runtime.
+  Includes a `/health/ready` probe, a production guard against short/default `SECRET_KEY`, database
+  backup/restore scripts and a runbook in [`docs/deployment.md`](docs/deployment.md).
+- **Engineering basics** - 78 pytest tests (including cross-tenant isolation, deployment
+  health/config checks and worker-bootstrap registry tests), ruff lint, Alembic migrations, Docker
+  Compose for local infrastructure and production, GitHub Actions workflow (lint, tests,
+  production image builds).
 
 ## Planned (not built yet)
 
@@ -97,11 +105,12 @@ Search: keyword · semantic · hybrid   (planned: AI answers with validated cita
   audit logs.
 - **Organization and collaboration** - tags, topics, related documents, sharing collections with
   role-based permissions.
-- **Deployment** - Dockerfiles for app/worker/frontend, full self-hosted stack, cloud deployment
-  path, and verified S3/MinIO integration in automated tests. `docker-compose.yml` today only
-  covers local development infrastructure.
+- **Deployment follow-ups** - an automated integration test against a real S3-compatible store, a
+  shared-edge co-hosting layout for running Mnemo alongside another app on one VPS, and a live
+  deployed demo.
 - **Hardening** - Row-Level Security as a database-level tenancy backstop, streaming upload
-  handling, and a larger, harder search evaluation set.
+  handling, moving refresh tokens out of JSON/localStorage into HttpOnly cookies with CSRF
+  protection, and a larger, harder search evaluation set.
 
 ## Architecture
 
@@ -132,7 +141,7 @@ Metadata, chunks and vectors live in Postgres; original files live in object sto
 | Data | PostgreSQL 17 + pgvector, Redis (Celery broker) |
 | Jobs | Celery, Postgres job ledger |
 | Embeddings | fastembed (ONNX), `BAAI/bge-small-en-v1.5` (384 dims) |
-| Files | S3-compatible object storage (MinIO in local Compose) |
+| Files | S3-compatible object storage (MinIO locally; an external bucket in production) |
 | Frontend | React + TypeScript + Vite + Tailwind |
 | Testing | pytest, HTTPX, evaluation harness |
 
@@ -144,11 +153,14 @@ Deployment-specific behavior is configured through environment variables, never 
 ## Repository layout
 
 ```
-backend/    FastAPI app, workers, Alembic migrations, tests, eval harness
-frontend/   React + TypeScript + Vite (early UI shell)
-docs/       learning log and architecture decisions
-.github/    CI workflow
-docker-compose.yml   local Postgres (pgvector), Redis, MinIO
+backend/    FastAPI app, workers, Alembic migrations, tests, eval harness, Dockerfile
+frontend/   React + TypeScript + Vite (early UI shell), Dockerfile + Caddyfile.prod
+deploy/     backup.sh / restore.sh for the production PostgreSQL database
+docs/       learning log, deployment runbook
+.github/    CI workflow (backend lint/tests, production image builds)
+docker-compose.yml        local Postgres (pgvector), Redis, MinIO
+docker-compose.prod.yml   production stack (web/Caddy, api, worker, beat, db, redis)
+.env.production.example   production environment template
 ```
 
 ## Quick start (development)
@@ -257,6 +269,11 @@ counter-argument, bug and fix is traced in [`docs/learning-log.md`](docs/learnin
 - **Sprint 3 - embeddings, semantic/hybrid search, evaluation harness: complete (backend).**
   fastembed provider, pgvector + HNSW, RRF hybrid search, eval metrics + dataset.
 - **Frontend: early shell.** Auth, workspace switching, collections; no upload/search UI yet.
-- **Deployment: local dev Compose only.** No application Dockerfiles or live demo yet.
+- **Deployment: production stack ready; no live demo yet.** `docker-compose.prod.yml` with Caddy
+  automatic HTTPS, backend/frontend Dockerfiles, external S3-compatible storage, backup/restore
+  scripts and runbook. Verified end-to-end locally with Docker against a temporary S3-compatible
+  mock (upload -> beat -> worker -> READY -> keyword/semantic/hybrid search -> both 413 layers,
+  plus backup/restore rehearsal). Not yet deployed to a VPS or run against a real cloud bucket.
 - **Next:** vault UI (upload + search), AI provider abstraction + RAG with validated citations,
-  URL import with SSRF protection, quota/rate limiting, deployment stacks.
+  URL import with SSRF protection, quota/rate limiting, then the VPS go-live (shared-edge
+  co-hosting for Mnemo + CronPulse).

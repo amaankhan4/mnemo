@@ -1,5 +1,6 @@
-# Local development infrastructure.
-# The full self-hosted deployment compose (backend, worker, frontend) comes in a later milestone.
+# Local development infrastructure only (Postgres, Redis, MinIO).
+# Production stack (api, worker, beat, db, redis, web/Caddy): docker-compose.prod.yml.
+# See docs/deployment.md.
 
 services:
   postgres:

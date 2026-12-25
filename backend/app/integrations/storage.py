@@ -30,7 +30,7 @@ class S3ObjectStorage(ObjectStorage):
             endpoint_url=settings.object_storage_endpoint,
             aws_access_key_id=settings.object_storage_access_key,
             aws_secret_access_key=settings.object_storage_secret_key,
-            region_name="us-east-1",
+            region_name=settings.object_storage_region,
         )
 
     def put(self, key: str, data: bytes, content_type: str) -> None:

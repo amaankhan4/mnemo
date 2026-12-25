@@ -1,5 +1,6 @@
 from celery import Celery
 
+import app.models  # noqa: F401  (register every model on Base.metadata before any task runs)
 from app.core.config import get_settings
 
 _settings = get_settings()
@@ -18,6 +19,7 @@ celery_app.conf.update(
     # One task in flight per worker process - long ingestion tasks shouldn't prefetch.
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
+    include=["app.workers.tasks"],
 )
 
 # The dispatcher loop: every minute, recover abandoned jobs and enqueue everything
