@@ -99,7 +99,8 @@ Search: keyword · semantic · hybrid   (planned: AI answers with validated cita
 - **Engineering basics** - 78 backend pytest tests (including cross-tenant isolation, deployment
   health/config checks and worker-bootstrap registry tests) and 36 frontend Vitest + Testing
   Library tests, ruff lint, Alembic migrations, Docker Compose for local infrastructure and
-  production, GitHub Actions workflow (lint, tests, production image builds).
+  production, GitHub Actions workflow (backend lint/tests, frontend tests/build, production image
+  builds).
 
 ## Planned (not built yet)
 
