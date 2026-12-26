@@ -7,8 +7,9 @@ PDFs, documents, web pages, notes - and find it again. The name comes from Mnemo
 titan of memory.
 
 > **Project state:** under active development. The backend ingestion and retrieval core works end
-> to end and is covered by tests; the frontend is an early auth/dashboard/collections shell. See
-> [Status](#status) for what is implemented and what is planned.
+> to end, and the web app covers the full vault workflow (upload, document status, search). AI
+> answers with citations and the remaining roadmap come next. See [Status](#status) for what is
+> implemented and what is planned.
 
 ## What is Mnemo?
 
@@ -82,21 +83,26 @@ Search: keyword · semantic · hybrid   (planned: AI answers with validated cita
 - **Search evaluation harness** - `backend/eval/`: a labelled corpus and queries, Recall@k, MRR
   and nDCG@k metrics, and a runner that ingests the corpus through the real pipeline and compares
   all three search modes.
+- **Vault UI** (`frontend/`) - React + Vite app with register/login, workspace switching and a
+  protected app shell. Upload files by drag-and-drop or file picker into an optional collection
+  and watch documents move from queued to ready by polling; document detail shows pipeline/job
+  status, attempts and failure reasons; duplicate uploads link to the existing document. Search
+  covers keyword, semantic and hybrid modes with collection/type/date filters, URL-driven state
+  (shareable and back-button friendly), pagination, escaped `<mark>` highlights and factual mode
+  hints. Viewers get a read-only UI, and an expired session returns to login.
 - **Deployment** - `docker-compose.prod.yml` runs the full stack on one host (Caddy edge serving
   the React build with automatic HTTPS and same-origin `/api` proxying, API, worker, beat,
   PostgreSQL + pgvector, Redis) with originals in an external S3-compatible bucket. The backend
   image bakes in the ONNX embedding model, so production needs no Hugging Face access at runtime.
   Includes a `/health/ready` probe, a production guard against short/default `SECRET_KEY`, database
   backup/restore scripts and a runbook in [`docs/deployment.md`](docs/deployment.md).
-- **Engineering basics** - 78 pytest tests (including cross-tenant isolation, deployment
-  health/config checks and worker-bootstrap registry tests), ruff lint, Alembic migrations, Docker
-  Compose for local infrastructure and production, GitHub Actions workflow (lint, tests,
-  production image builds).
+- **Engineering basics** - 78 backend pytest tests (including cross-tenant isolation, deployment
+  health/config checks and worker-bootstrap registry tests) and 36 frontend Vitest + Testing
+  Library tests, ruff lint, Alembic migrations, Docker Compose for local infrastructure and
+  production, GitHub Actions workflow (lint, tests, production image builds).
 
 ## Planned (not built yet)
 
-- **Vault UI** - upload, document list/detail, and search in the React app. Today the frontend
-  only has login/register, workspace switching, and collection listing/creation/deletion.
 - **AI assistant** - provider abstraction (OpenAI / Gemini / Ollama or platform default), RAG
   over retrieved chunks, backend-validated citations, token/cost tracking.
 - **More ingestion** - URL import with SSRF protection, notes, OCR for images (image uploads are
@@ -142,8 +148,8 @@ Metadata, chunks and vectors live in Postgres; original files live in object sto
 | Jobs | Celery, Postgres job ledger |
 | Embeddings | fastembed (ONNX), `BAAI/bge-small-en-v1.5` (384 dims) |
 | Files | S3-compatible object storage (MinIO locally; an external bucket in production) |
-| Frontend | React + TypeScript + Vite + Tailwind |
-| Testing | pytest, HTTPX, evaluation harness |
+| Frontend | React + TypeScript + Vite + Tailwind, React Router |
+| Testing | pytest + HTTPX, Vitest + Testing Library (jsdom), evaluation harness |
 
 Design principles: every knowledge row carries `workspace_id` and is only reachable through the
 request's workspace context; background jobs are leased and fenced in Postgres; AI features are
@@ -154,7 +160,7 @@ Deployment-specific behavior is configured through environment variables, never 
 
 ```
 backend/    FastAPI app, workers, Alembic migrations, tests, eval harness, Dockerfile
-frontend/   React + TypeScript + Vite (early UI shell), Dockerfile + Caddyfile.prod
+frontend/   React + TypeScript + Vite vault UI, Dockerfile + Caddyfile.prod
 deploy/     backup.sh / restore.sh for the production PostgreSQL database
 docs/       learning log, deployment runbook
 .github/    CI workflow (backend lint/tests, production image builds)
@@ -219,9 +225,10 @@ npm install
 npm run dev                     # http://localhost:5173, proxies /api to :8000
 ```
 
-The UI currently supports register/login, workspace switching, and creating/deleting collections.
-Upload and search screens are not built yet - use the API docs at http://localhost:8000/docs or
-the `curl`-friendly endpoints to try ingestion and search.
+The web app covers the full vault workflow: register/login, workspace switching, collections,
+file upload with live processing status, document detail pages, and keyword/semantic/hybrid
+search with filters and pagination. The dev server proxies `/api` to `http://localhost:8000`,
+so start the backend first (plus worker and beat so uploads finish processing).
 
 ## Tests and evaluation
 
@@ -236,6 +243,17 @@ Tests expect PostgreSQL on `localhost:5432` with the `mnemo` credentials from Co
 and reset a separate `mnemo_test` database, enable the `vector` extension, and replace embeddings
 with a deterministic fake so no model download is needed). CI runs lint and tests against
 `pgvector/pgvector:pg17` on every push and pull request.
+
+From `frontend/` (no backend needed; `fetch` is mocked and workspaces/collections are fixtures):
+
+```powershell
+npm test          # Vitest + Testing Library in jsdom (36 tests)
+npm run build     # tsc --noEmit (covers tests too) + Vite production build
+```
+
+Frontend tests cover the vault pages (upload, polling, deletion, duplicate/413 handling, search
+modes/filters/pagination), workspace-switch isolation of stale responses, and the snippet
+parser/safe `<mark>` rendering.
 
 ### Search evaluation
 
@@ -268,12 +286,18 @@ counter-argument, bug and fix is traced in [`docs/learning-log.md`](docs/learnin
   structure-aware chunking, Postgres full-text search.
 - **Sprint 3 - embeddings, semantic/hybrid search, evaluation harness: complete (backend).**
   fastembed provider, pgvector + HNSW, RRF hybrid search, eval metrics + dataset.
-- **Frontend: early shell.** Auth, workspace switching, collections; no upload/search UI yet.
+- **Vault UI slice: complete.** Protected app shell, collections, upload with live status
+  polling, document detail/status, keyword/semantic/hybrid search with filters and pagination,
+  viewer read-only mode, session-expiry handling. 36 frontend tests; live browser smoke against
+  the dev backend passed (register -> collection -> upload -> beat/worker -> READY via polling ->
+  detail -> duplicate 409 link -> keyword/hybrid/semantic search -> filter -> empty state ->
+  delete document -> delete collection -> sign out/in). Viewer restrictions, proxy 413 handling
+  and pagination are covered by unit tests only so far.
 - **Deployment: production stack ready; no live demo yet.** `docker-compose.prod.yml` with Caddy
   automatic HTTPS, backend/frontend Dockerfiles, external S3-compatible storage, backup/restore
   scripts and runbook. Verified end-to-end locally with Docker against a temporary S3-compatible
   mock (upload -> beat -> worker -> READY -> keyword/semantic/hybrid search -> both 413 layers,
   plus backup/restore rehearsal). Not yet deployed to a VPS or run against a real cloud bucket.
-- **Next:** vault UI (upload + search), AI provider abstraction + RAG with validated citations,
-  URL import with SSRF protection, quota/rate limiting, then the VPS go-live (shared-edge
-  co-hosting for Mnemo + CronPulse).
+- **Next:** AI provider abstraction + RAG answers with backend-validated citations, URL import
+  with SSRF protection, quota/rate limiting, then the VPS go-live (shared-edge co-hosting for
+  Mnemo + CronPulse).

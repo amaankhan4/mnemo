@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, tokenStore } from "../api/client";
+import { api, onAuthExpired, tokenStore } from "../api/client";
 import type { AuthTokens, User } from "../api/types";
 
 interface AuthState {
@@ -26,6 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .catch(() => tokenStore.clear())
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => onAuthExpired(() => setUser(null)), []);
 
   const value = useMemo<AuthState>(
     () => ({
